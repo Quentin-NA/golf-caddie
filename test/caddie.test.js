@@ -122,3 +122,20 @@ test('le joueur impose son club : le plan suit et se compare à celui du caddie'
   assert.ok(long.soft && long.length < 80);
   assert.equal(ask(h, [], { ball: { club: 'Club vendu' } }).plan[0].club, ask(h).plan[0].club);
 });
+test('demi-coup : wedges et petits fers, proposé près du green, jamais mélangé au coup plein', () => {
+  const get = (c) => bag.find((x) => x.club === c);
+  assert.ok(!get('Fer 7').half && !get('Hybride').half && get('Fer 8').half);
+  assert.ok(Math.abs(get('PW').half - get('PW').dist * 0.65) < 1e-9);
+  const s = { clubs: ['PW'], gear: { PW: { half: 55 } }, swing: { driver: 93 } };
+  assert.equal(bagDistances(s, [])[0].half, 55);
+  assert.equal(bagDistances(s, [], [{ club: 'PW', count: 3, median: 58 }])[0].half, 58);
+  const h = holeOf(340), from = at(0, 340 - get('PW').half * (1 + get('PW').roll));
+  const free = ask(h, [], { from });
+  assert.ok(free.plan[0].half && !free.plan[0].soft);
+  const mine = ask(h, [], { from, ball: { club: 'PW', half: true } });
+  assert.ok(mine.plan[0].club === 'PW' && mine.plan[0].half && Math.abs(mine.plan[0].length - get('PW').half) < 1);
+  assert.equal(mine.normal, get('PW').half);
+  assert.equal(ask(h, [], { from, ball: { club: 'PW' } }).plan[0].half, false);
+  assert.ok(!ask(h).plan[0].half && !ask(h, [], { from, ball: { lie: 'bunker' } }).plan[0].half);
+  assert.ok(ask(h, [], { from: at(0, 318) }).plan[0].soft); // trop près, même pour un demi-coup
+});

@@ -42,3 +42,9 @@ test('un club trop long se dose', () => {
   assert.match(t.swing, /horizontale/);
   assert.equal(ask({ type: 'Fer', soft: true, length: 20, guarded: true }).name, 'Chip roulé');
 });
+test('demi-coup au système horloge', () => {
+  const t = ask({ type: 'Wedge', half: true, length: 60, full: 60, lie: 'rough' });
+  assert.match(t.swing, /à 9 h, puis .* à 3 h/);
+  assert.match(ask({ type: 'Wedge', half: true, hand: 'left' }).swing, /à 3 h, puis .* à 9 h/);
+  assert.deepEqual(t.videos, [VIDEOS.partial, VIDEOS.rough]);
+});

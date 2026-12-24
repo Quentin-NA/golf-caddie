@@ -60,9 +60,15 @@ export function estimate(club, { driver, iron }, gear = {}) {
 export const toMph = (v, unit) => (unit === 'kmh' ? v / KMH : v);
 export const fromMph = (v, unit) => (unit === 'kmh' ? v * KMH : v);
 
+// Demi-coup au système horloge (9 h - 3 h) : wedges et petits fers, à partir du fer 8.
+// Sans mesure ni saisie, on compte 65 % du coup plein.
+const HALF = 0.65;
+export const canHalf = (club, gear = {}) =>
+  typeOf(club, gear) === 'Wedge' || (typeOf(club, gear) === 'Fer' && loftOf(club, gear) >= 34);
+
 // Toutes les distances de club sont au carry (point de chute, sans le roulement).
 // Priorité : coups mesurés (au moins 3), puis distance saisie, puis estimation.
-export function bagDistances(settings, measured) {
+export function bagDistances(settings, measured, halves = []) {
   return settings.clubs
     .filter((c) => c !== 'Putter')
     .map((club) => {
@@ -75,6 +81,11 @@ export function bagDistances(settings, measured) {
       return { club, type, loft, roll, dist: estimate(club, settings.swing, settings.gear), source: 'estimé' };
     })
     .filter((c) => c.dist)
+    .map((c) => {
+      if (!canHalf(c.club, settings.gear)) return c;
+      const real = halves.find((m) => m.club === c.club && m.count >= 3);
+      return { ...c, half: real?.median ?? settings.gear[c.club]?.half ?? c.dist * HALF };
+    })
     .sort((a, b) => b.dist - a.dist);
 }
 
@@ -254,7 +265,7 @@ export function advise({ hole, zones, bag, from, live, index, weather, ball }) {
       if (where in risk) risk[where] += g.w;
       cost += g.w * toFinish(p);
     }
-    return { club: club.club, type: club.type, length, dir, cost, risk, sSide, sLong, from: start,
+    return { club: club.club, half: !!club.isHalf, type: club.type, length, dir, cost, risk, sSide, sLong, from: start,
       to: [start[0] + dir[0] * length, start[1] + dir[1] * length],
       rest: [start[0] + dir[0] * length * (1 + club.roll), start[1] + dir[1] * length * (1 + club.roll)] };
   }
@@ -280,7 +291,7 @@ export function advise({ hole, zones, bag, from, live, index, weather, ball }) {
         const t = base - (deg * Math.PI) / 180;
         const shot = simulate(start, club, length, [Math.cos(t), Math.sin(t)]);
         const score = shot.cost + Math.abs(deg) * 0.002;
-        if (!best || score < best.score) best = { ...shot, score, soft, offset: Math.tan((deg * Math.PI) / 180) * length };
+        if (!best || score < best.score) best = { ...shot, score, soft, half: shot.half && !soft, offset: Math.tan((deg * Math.PI) / 180) * length };
       }
     });
     return best;
@@ -308,18 +319,26 @@ export function advise({ hole, zones, bag, from, live, index, weather, ball }) {
 
   const onTee = now === 'tee';
   const usable = bagFrom(bag, now, slopeNow, center);
+  const asHalf = (c) => ({ ...c, dist: c.half, isHalf: true });
+  // Ajoute les demi-coups quand le green est à leur portée. Le sac reste trié du plus long au plus court.
+  const withHalves = (list, from) => {
+    const halves = list.filter((c) => c.half).map((c) => ({ ...asHalf(c), dist: c.dist * (c.half / bag.find((b) => b.club === c.club).dist) }));
+    return halves.length && gap(from, C) < halves[0].dist * 1.2 ? [...list, ...halves].sort((a, b) => b.dist - a.dist) : list;
+  };
+  const options = now === 'bunker' || now === 'trees' ? usable : withHalves(usable, start);
   // Club imposé par le joueur. Hors des clubs conseillés pour ce lie, il perd en distance et en précision.
   const hard = (c) => !usable.some((x) => x.club === c.club);
   const fromHere = (c) => {
     const [x] = bagFrom([c], now, slopeNow, center);
     return hard(c) ? { ...x, dist: x.dist * 0.8, spread: x.spread * 1.3 } : x;
   };
-  const wanted = bag.find((c) => c.club === ball?.club);
+  const picked = bag.find((c) => c.club === ball?.club);
+  const wanted = picked && ball.half && picked.half ? asHalf(picked) : picked;
   const noDriver = bag.filter((c) => c.type !== 'Driver');
   const plan = [];
   let at = start;
   while (plan.length < 6) {
-    const clubs = plan.length === 0 ? (wanted ? [fromHere(wanted)] : usable) : noDriver.length ? noDriver : bag;
+    const clubs = plan.length === 0 ? (wanted ? [fromHere(wanted)] : options) : withHalves(noDriver.length ? noDriver : bag, at);
     const shot = bestShot(at, clubs);
     plan.push(shot);
     if (onGreen(shot.rest) || gap(shot.rest, C) < 15 || gap(shot.rest, C) >= gap(at, C)) break;
@@ -328,7 +347,7 @@ export function advise({ hole, zones, bag, from, live, index, weather, ball }) {
 
   const first = plan[0];
   const driver = bag.find((c) => c.type === 'Driver');
-  const best = wanted && bestShot(start, usable);
+  const best = wanted && bestShot(start, options);
   const versus = !wanted && onTee && driver && first.type !== 'Driver' ? bestShot(start, usable.filter((c) => c === usable.find((x) => x.type === 'Driver'))) : null;
 
   // ---------- Zones à éviter sur ce coup ----------
@@ -377,13 +396,13 @@ export function advise({ hole, zones, bag, from, live, index, weather, ball }) {
   return {
     ...common, onTee, avoid,
     splash: now === 'bunker' && center < SPLASH,
-    normal: bag.find((c) => c.club === first.club)?.dist,
+    normal: bag.find((c) => c.club === first.club)?.[first.half ? 'half' : 'dist'],
     around: [...around].map(([side, kind]) => ({ side, kind })),
     versus: versus && { risk: versus.risk },
     // Ce que le caddie aurait joué, et ce que le choix du joueur coûte en plus (en coups).
-    chosen: wanted && { hard: hard(wanted), best: { club: best.club, soft: best.soft, risk: best.risk }, extra: first.cost - best.cost },
-    clubs: bag.map((c) => ({ club: c.club, dist: fromHere(c).dist, hard: hard(c) })),
-    plan: plan.map((s) => ({ club: s.club, length: s.length, soft: s.soft, offset: s.offset, risk: s.risk,
+    chosen: wanted && { hard: hard(wanted), best: { club: best.club, half: best.half, soft: best.soft, risk: best.risk }, extra: first.cost - best.cost },
+    clubs: bag.map((c) => ({ club: c.club, dist: fromHere(c).dist, hard: hard(c), half: c.half && fromHere(asHalf(c)).dist })),
+    plan: plan.map((s) => ({ club: s.club, half: s.half, length: s.length, soft: s.soft, offset: s.offset, risk: s.risk,
       to: toGeo(s.to), left: gap(s.rest, C) })),
   };
 }

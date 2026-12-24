@@ -114,3 +114,9 @@ test('un golf enregistré vide est complété, un golf déjà placé est respect
   assert.deepEqual(round.holes[0], { li: 0, hi: 6, n: 7, par: 3, hcp: 5, strokes: 5 });
   assert.equal(fillCourse({ id, layouts: [{ holes: [{ ...blank(), line: [[48, 1]] }] }] }, []), false);
 });
+test('demi-coups et coups dosés ne comptent pas dans la distance du coup plein', () => {
+  const h = (how) => hole({ shots: [{ club: 'PW', pos: [48, 2], ...how }], end: [48 + 60 * M, 2] });
+  const rounds = [{ holes: [h({ half: true }), h({ soft: true }), h({})] }];
+  assert.equal(clubStats(rounds)[0].count, 1);
+  assert.equal(clubStats(rounds, {}, true)[0].count, 1);
+});

@@ -75,11 +75,13 @@ export function shotLengths(hole) {
 
 // La médiane plutôt que la moyenne : un coup gratté ne fausse pas la distance du club.
 // Le GPS mesure jusqu'à la balle arrêtée : on retire le roulement estimé pour obtenir le carry.
-export function clubStats(rounds, gear = {}) {
+// Un coup dosé ne dit rien du club ; les demi-coups se mesurent à part (half).
+export function clubStats(rounds, gear = {}, half = false) {
   const map = {};
   for (const h of rounds.flatMap((r) => r.holes)) {
     shotLengths(h).forEach((d, i) => {
-      const { club, lie } = h.shots[i];
+      const { club, lie, soft, half: isHalf = false } = h.shots[i];
+      if (soft || isHalf !== half) return;
       // Un coup joué du rough ou d'un bunker ne dit rien de la distance normale du club.
       if (lie && lie !== 'tee' && lie !== 'fairway') return;
       if (d != null && club !== 'Putter') (map[club] ??= []).push(d / (1 + rollOf(club, gear)));

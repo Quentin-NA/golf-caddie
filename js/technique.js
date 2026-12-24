@@ -58,6 +58,13 @@ const KINDS = {
     thought: 'Tourne le buste, les bras suivent.',
     avoid: 'Grande montée puis freinage. Fais plutôt une petite montée et accélère.',
   },
+  half: {
+    name: 'Demi-coup, système horloge',
+    ball: 'Au centre des pieds.',
+    stance: 'Pieds plus serrés que sur un coup plein, 60 % du poids sur le pied avant.',
+    thought: 'Même rythme à chaque fois : seule l\'horloge règle la distance.',
+    avoid: 'Monter plus haut que prévu puis freiner. Garde 9 h et accélère à travers la balle.',
+  },
   pitch: {
     name: 'Pitch court',
     ball: 'Au centre des pieds.',
@@ -161,17 +168,18 @@ export const VIDEOS = {
 // La vidéo du coup, puis celles du lie et de la pente s'ils changent le geste.
 function videosFor(kind, { type, lie, slope }) {
   if (kind === 'putt') return [VIDEOS.putt];
-  const stroke = lie === 'trees' ? 'trees' : kind === 'wood' && type === 'Hybride' ? 'hybrid' : kind;
+  const stroke = kind === 'half' ? 'partial' : lie === 'trees' ? 'trees' : kind === 'wood' && type === 'Hybride' ? 'hybrid' : kind;
   const situation = kind !== 'splash' && { rough: 'rough', deep: 'rough', bunker: 'bunker', divot: 'divot' }[lie];
   const ground = { up: 'slope', down: 'slope', above: 'side', below: 'side' }[slope];
   return [stroke, situation, ground].filter(Boolean).map((k) => VIDEOS[k]);
 }
 
-function kindOf({ type, lie, soft, splash, length, guarded, onGreen }) {
+function kindOf({ type, half, lie, soft, splash, length, guarded, onGreen }) {
   if (onGreen) return 'putt';
   if (splash) return 'splash';
   if (soft && length <= 30) return type === 'Wedge' && (guarded || lie === 'deep') ? 'pitch' : 'chip';
   if (soft && type === 'Wedge') return 'partial';
+  if (half) return 'half';
   if (type === 'Driver') return 'driver';
   if (type === 'Bois' || type === 'Hybride') return lie === 'tee' ? 'teeWood' : 'wood';
   if (type === 'Wedge') return 'wedge';
@@ -186,14 +194,18 @@ function halfSwing(part) {
 }
 
 // guarded : bunker ou eau devant le green. head : vent de face en m/s (négatif s'il est arrière).
-export function technique({ type, lie, slope, soft, splash, length, full, guarded, head = 0, onGreen }) {
-  const kind = kindOf({ type, lie, soft, splash, length, guarded, onGreen });
+export function technique({ type, half, hand, lie, slope, soft, splash, length, full, guarded, head = 0, onGreen }) {
+  const kind = kindOf({ type, half, lie, soft, splash, length, guarded, onGreen });
   const base = { ...KINDS[kind], videos: videosFor(kind, { type, lie, slope }) };
   if (kind === 'partial') base.swing = halfSwing(length / full);
+  if (kind === 'half') {
+    const [up, end] = hand === 'left' ? [3, 9] : [9, 3];
+    base.swing = `Imagine une horloge vue de face : ta tête à 12 h, la balle à 6 h. Monte le bras avant à l'horizontale, à ${up} h, puis finis à la même hauteur, à ${end} h.`;
+  }
   if (kind === 'putt' || kind === 'splash') return { ...base, extras: [base.extra, kind === 'splash' && BY_SLOPE[slope]].filter(Boolean) };
 
   const L = BY_LIE[lie] ?? {};
-  const short = kind === 'chip' || kind === 'pitch' || kind === 'partial';
+  const short = kind === 'chip' || kind === 'pitch' || kind === 'partial' || kind === 'half';
   const out = { ...base, ...L };
   // Sur un petit coup, le lie ajoute une consigne mais ne change pas l'amplitude ni l'appui.
   if (short && lie !== 'trees') Object.assign(out, { swing: base.swing, stance: base.stance, thought: base.thought, avoid: base.avoid });

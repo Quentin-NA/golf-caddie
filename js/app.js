@@ -3,7 +3,7 @@ import { nearbyCourses, searchCourses, downloadCourse, COURSE_VERSION } from './
 import { strokesReceived, points, totals, stats, clubStats, shotLengths } from './score.js';
 import { db, save, exportData, importData } from './store.js';
 import { HoleMap, saveTiles } from './map.js';
-import { LIES, SLOPES, advise, allClubs, bagDistances, estimate, loftOf, typeOf, TYPES, flexGap, flexFor, toMph, fromMph } from './caddie.js';
+import { LIES, SLOPES, advise, allClubs, bagDistances, canHalf, estimate, loftOf, typeOf, TYPES, flexGap, flexFor, toMph, fromMph } from './caddie.js';
 import { fillCourse } from './extra.js';
 import { technique } from './technique.js';
 import { demoRounds } from './demo.js';
@@ -359,7 +359,7 @@ function playView() {
 function createPlay(r) {
   const c = db.courses[r.courseId];
   const clubs = clubStats(db.rounds, db.settings.gear);
-  const bag = bagDistances(db.settings, clubs);
+  const bag = bagDistances(db.settings, clubs, clubStats(db.rounds, db.settings.gear, true));
   let advice = null, adviceFor = null;
   let target = null;
   let placing = null; // 'tee' | 'front' | 'back' pendant une modification
@@ -383,7 +383,7 @@ function createPlay(r) {
     // Le lie et le club indiqués valent pour cette balle : on les oublie une fois le joueur reparti.
     const h = hole();
     if (h.ball?.pos && o.live && dist(h.ball.pos, o.pos) > (h.ball.played ? 12 : 30)) delete h.ball;
-    const key = `${r.cur}/${o.live}/${h.ball?.lie}/${h.ball?.slope}/${h.ball?.club}`;
+    const key = `${r.cur}/${o.live}/${h.ball?.lie}/${h.ball?.slope}/${h.ball?.club}/${h.ball?.half}`;
     if (adviceFor && adviceFor.key === key && o.pos && dist(adviceFor.pos, o.pos) < 8) return;
     adviceFor = o.pos && { key, pos: o.pos };
     advice = advise({ hole: geo(), zones: c?.hazards ?? [], bag, from: o.pos, live: o.live,
@@ -503,7 +503,7 @@ function createPlay(r) {
         ctx.beginPath();
         ctx.arc(x, y, 11, 0, 7);
         ctx.stroke();
-        if (s.left > 15) label(`${s.club} ${len(s.length)}`, x + (x > map.w - 110 ? -52 : 48), y, '#ff9a52', '#0c2329', 14);
+        if (s.left > 15) label(`${s.half ? '½ ' : ''}${s.club} ${len(s.length)}`, x + (x > map.w - 110 ? -52 : 48), y, '#ff9a52', '#0c2329', 14);
       });
     }
 
@@ -631,12 +631,12 @@ function createPlay(r) {
       const shot = advice?.plan[0];
       $('#lie').hidden = !advice;
       $('#club').hidden = !shot;
-      if (shot) $('#club').innerHTML = `<small>${advice.chosen ? 'Club, ton choix' : 'Club, caddie'}</small><b>${esc(shot.club)}</b>`;
+      if (shot) $('#club').innerHTML = `<small>${advice.chosen ? 'Club, ton choix' : 'Club, caddie'}</small><b>${esc(clubName(shot))}</b>`;
       if (advice) {
         $('#lie').innerHTML = `<small>${h.ball?.lie ? 'Lie' : 'Lie, carte'}</small><b>${LIES[advice.lie].name}</b>`;
       }
       const quick = shot && o.live && !marked();
-      $('#mark').innerHTML = quick ? `Marquer ce coup<small>${esc(shot.club)}, coup ${h.shots.length + 1}</small>`
+      $('#mark').innerHTML = quick ? `Marquer ce coup<small>${esc(clubName(shot))}, coup ${h.shots.length + 1}</small>`
         : `${marked() ? 'Coup marqué' : 'Marquer un coup'}<small>${h.shots.length ? `${h.shots.length} sur ce trou` : ''}</small>`;
       const t = totals(r);
       $('#score-n').textContent = h.picked ? 'Ramassé' : h.strokes ? `${h.strokes} sur ce trou` : t.scored ? signed(t.toPar) : '';
@@ -702,31 +702,41 @@ function shotSheet() {
       const s = play.bag.find((x) => x.club === c);
       return `<button data-act="club" data-v="${esc(c)}">${esc(c)}<small>${s ? len(s.dist) : ''}</small></button>`;
     }).join('')}</div>
+    ${halfButtons(play.bag, 'club', () => '')}
     ${h.shots.length ? `
       <ol class="shots">${h.shots.map((s, i) => `
-        <li><span>${esc(s.club)}</span><b>${lengths[i] == null ? '' : `${len(lengths[i])} ${db.settings.unit}`}</b>
+        <li><span>${esc(clubName(s))}</span><b>${lengths[i] == null ? '' : `${len(lengths[i])} ${db.settings.unit}`}</b>
         <button class="link danger" data-act="del-shot" data-i="${i}" aria-label="Supprimer le coup ${i + 1}">Supprimer</button></li>`).join('')}</ol>
       <p class="note">Longueurs mesurées au sol, roulement compris.</p>
       <button class="btn wide" data-act="end">Marquer ici l'arrivée du dernier coup</button>` : ''}`;
 }
 
+// Demi-coups au système horloge, pour les clubs qui s'y prêtent.
+function halfButtons(list, act, attrs) {
+  const halves = list.filter((c) => c.half);
+  if (!halves.length) return '';
+  return `<h3>Demi-coup (${db.settings.hand === 'left' ? '3 h - 9 h' : '9 h - 3 h'})</h3><div class="clubs">${halves.map((c) =>
+    `<button data-act="${act}" data-v="${esc(c.club)}" data-half="1" ${attrs(c)}>½ ${esc(c.club)}<small>${len(c.half)}</small></button>`).join('')}</div>`;
+}
+
 // Le joueur peut préférer un autre club que celui du caddie.
 function chooseSheet() {
   const a = play.advice, s = a.plan[0], u = db.settings.unit;
-  const best = a.chosen ? a.chosen.best.club : s.club;
+  const best = shotName(a.chosen ? a.chosen.best : s);
   return `
     <h2>Avec quel club ?<small>Carry en ${u} depuis ce lie, hors vent et dénivelé</small></h2>
     <button class="btn wide" data-act="set-club" data-v="" aria-pressed="${!a.chosen}">Suivre le caddie : ${esc(best)}</button>
     <div class="clubs">${a.clubs.map((c) =>
-      `<button data-act="set-club" data-v="${esc(c.club)}" aria-pressed="${a.chosen ? c.club === s.club : false}" class="${c.hard ? 'hard' : ''}">${esc(c.club)}<small>${len(c.dist)}</small></button>`).join('')}</div>
+      `<button data-act="set-club" data-v="${esc(c.club)}" aria-pressed="${!!a.chosen && !s.half && c.club === s.club}" class="${c.hard ? 'hard' : ''}">${esc(c.club)}<small>${len(c.dist)}</small></button>`).join('')}</div>
+    ${halfButtons(a.clubs, 'set-club', (c) => `aria-pressed="${!!a.chosen && s.half && c.club === s.club}"`)}
     ${a.clubs.some((c) => c.hard) ? `<p class="note">En pointillés : clubs difficiles à jouer depuis ce lie (${LIES[a.lie].name.toLowerCase()}).</p>` : ''}`;
 }
 
 // Comparaison honnête entre le choix du joueur et celui du caddie.
 function choiceText({ chosen, lie, plan: [s] }) {
   const { best, hard, extra } = chosen, name = esc(shotName(best));
-  if (best.club === s.club) return 'C\'est aussi le club du caddie.';
-  if (hard) return `${esc(s.club)} est difficile à jouer d'ici (${LIES[lie].name.toLowerCase()}) : compte moins de distance et de précision. Le caddie jouerait ${name}.`;
+  if (best.club === s.club && best.half === s.half) return 'C\'est aussi le club du caddie.';
+  if (hard) return `${esc(clubName(s))} est difficile à jouer d'ici (${LIES[lie].name.toLowerCase()}) : compte moins de distance et de précision. Le caddie jouerait ${name}.`;
   if (extra < 0.1) return `Bon choix aussi. Le caddie jouerait ${name}, mais l'écart est minime.`;
   const [k, more] = ['water', 'wood', 'bunker'].map((x) => [x, s.risk[x] - best.risk[x]]).sort((x, y) => y[1] - x[1])[0];
   const cost = `environ ${dec(extra)} coup de mieux en moyenne`;
@@ -757,7 +767,8 @@ function aimText(s) {
   const off = Math.round(Math.abs(s.offset));
   return off < 6 ? 'dans l\'axe' : `${len(off)} ${db.settings.unit} à ${s.offset > 0 ? 'droite' : 'gauche'} de l'axe`;
 }
-const shotName = (s) => (s.soft ? `${s.club} dosé` : s.club);
+const clubName = (s) => (s.half ? `${s.club} demi-coup` : s.club);
+const shotName = (s) => (s.soft ? `${s.club} dosé` : clubName(s));
 
 function caddieLine(a, bag) {
   if (!bag.length) return '<b>Caddie</b><span>Renseigne ton matériel pour recevoir des conseils</span>';
@@ -781,7 +792,7 @@ function lieTips(a) {
   const s = a.plan[0], u = db.settings.unit, tips = [];
   if (!s) return tips;
   const lost = a.normal && !s.soft && !a.splash ? a.normal * (1 - LIES[a.lie].keep * SLOPES[a.stance].keep) : 0;
-  if (lost >= 3) tips.push(`Ton ${esc(s.club)} fait ${len(a.normal)} ${u} de carry d'habitude. D'ici, enlève environ ${len(lost)} ${u}.`);
+  if (lost >= 3) tips.push(`Ton ${esc(clubName(s))} fait ${len(a.normal)} ${u} de carry d'habitude. D'ici, enlève environ ${len(lost)} ${u}.`);
   tips.push(...({
     rough: ["L'herbe entre la face et la balle réduit l'effet : elle roulera plus en arrivant."],
     deep: ['Priorité à la sortie : vise la zone la plus large.'],
@@ -798,7 +809,7 @@ function lieTips(a) {
 function techniqueBlock(a) {
   const s = a.plan[0];
   const t = technique({
-    type: s && typeOf(s.club, db.settings.gear), lie: a.lie, slope: a.stance, soft: s?.soft, splash: a.splash,
+    type: s && typeOf(s.club, db.settings.gear), half: s?.half, hand: db.settings.hand, lie: a.lie, slope: a.stance, soft: s?.soft, splash: a.splash,
     length: s?.length, full: a.normal, guarded: a.around.some((x) => x.side === 'short'), head: a.wind?.head, onGreen: a.onGreen,
   });
   const rows = [['Balle', t.ball], ['Placement', t.stance], ['Geste', t.swing], ...t.extras.map((x) => ['En plus', x]),
@@ -1029,7 +1040,8 @@ const bars = (rows) => {
 function statsView() {
   const list = doneRounds();
   const s = stats(list);
-  const clubs = clubStats(db.rounds, db.settings.gear);
+  const clubs = [...clubStats(db.rounds, db.settings.gear),
+    ...clubStats(db.rounds, db.settings.gear, true).map((c) => ({ ...c, club: `½ ${c.club}` }))];
   if (!s.holes && !clubs.length) {
     screen.innerHTML = '<h1>Mes stats</h1><p>Termine une première partie pour voir tes moyennes. Marque tes coups pendant le jeu pour connaître la distance de chaque club.</p>';
     return;
@@ -1061,7 +1073,7 @@ const FLEXES = [['L', 'Ladies (L)'], ['A', 'Senior (A)'], ['R', 'Regular (R)'], 
 
 function gear() {
   const s = db.settings, u = s.unit;
-  const bag = bagDistances(s, clubStats(db.rounds, db.settings.gear));
+  const bag = bagDistances(s, clubStats(db.rounds, s.gear), clubStats(db.rounds, s.gear, true));
   const speed = (k) => (s.swing[k] ? Math.round(fromMph(s.swing[k], s.swing.unit)) : '');
   const [min, max] = s.swing.unit === 'kmh' ? [60, 225] : [40, 140];
   const field = (k, label) => `<label class="field"><span>${label}</span>
@@ -1083,7 +1095,7 @@ function gear() {
     <div class="list">${myClubs().map((c) => {
       const g = s.gear[c] ?? {}, b = bag.find((x) => x.club === c);
       const text = [[g.brand, g.model].filter(Boolean).join(' '), g.loft ? `${dec(g.loft, g.loft % 1 ? 1 : 0)}°` : '', [g.shaft, g.flex].filter(Boolean).join(' ')].filter(Boolean).join(' · ');
-      return `<button class="row" data-act="club-edit" data-v="${esc(c)}"><span><b>${esc(c)}</b><small>${esc(text) || 'À compléter'}</small></span>
+      return `<button class="row" data-act="club-edit" data-v="${esc(c)}"><span><b>${esc(c)}</b><small>${esc(text) || 'À compléter'}${b?.half ? `<br>Demi-coup : ${len(b.half)} ${u}` : ''}</small></span>
         ${c === 'Putter' ? '' : `<em>${b ? `${len(b.dist)} ${u}<small>${`carry ${b.source === 'mesuré' && hasDemo() ? 'simulé' : b.source}`}</small>` : '–'}</em>`}</button>`;
     }).join('')}</div>
     <label class="field"><span>Ma balle</span><input class="long" maxlength="60" placeholder="Marque et modèle" value="${esc(s.ball)}" data-change="ball" autocomplete="off"></label>
@@ -1130,6 +1142,7 @@ const clubSheet = (club) => () => {
     ${putter ? '' : `
       <label>Flex<select name="flex"><option value="">Je ne sais pas</option>${FLEXES.map(([v, t]) => `<option value="${v}" ${g.flex === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
       <label>Mon carry (${s.unit}), sans le roulement<input name="dist" type="number" inputmode="numeric" min="20" max="400" placeholder="${auto ? `Estimé à ${len(auto)}` : loft ? 'Entre ta vitesse pour une estimation' : 'À remplir, ou donne le loft'}" value="${g.dist ? Math.round(inUnit(g.dist)) : ''}"></label>`}
+    ${canHalf(club, s.gear) ? `<label>Mon demi-coup au carry (${s.unit}), bras à ${s.hand === 'left' ? 3 : 9} h<input name="half" type="number" inputmode="numeric" min="10" max="200" placeholder="Estimé à 65 % du coup plein" value="${g.half ? Math.round(inUnit(g.half)) : ''}"></label>` : ''}
     <details class="more"><summary>Plus de détails (longueur, lie, grip...)</summary>
     <div class="two">${SPECS.slice(1).map(number).join('')}</div>
     ${text('grip', 'Grip')}${text('note', 'Notes', 'Swingweight, réglage du hosel...')}</details>
@@ -1187,17 +1200,18 @@ function undoShots(h) {
     play?.replan();
   };
 }
-function markShot(club) {
+// how : { half } ou { soft }, pour ne pas fausser la distance du coup plein.
+function markShot(club, how) {
   const pos = markPosition();
   if (!pos) return;
   const h = play.hole(), undo = undoShots(h);
-  h.shots.push({ club, pos, ...(h.ball?.lie && { lie: h.ball.lie }) });
+  h.shots.push({ club, pos, ...(how?.half && { half: true }), ...(how?.soft && { soft: true }), ...(h.ball?.lie && { lie: h.ball.lie }) });
   if (h.ball) Object.assign(h.ball, { pos, played: true }); // oublié dès que le joueur repart
   h.end = null;
   persist();
   sheet.close();
   play.update();
-  toast(`${club} marqué`, undo);
+  toast(`${clubName(h.shots.at(-1))} marqué`, undo);
 }
 const changed = () => { persist(); refreshSheet(); play?.update(); };
 
@@ -1311,15 +1325,15 @@ const ACTIONS = {
     if (h.picked) h.strokes = h.putts = null;
     changed();
   },
-  club: (d) => markShot(d.v),
+  club: (d) => markShot(d.v, { half: !!d.half }),
   // Un appui suffit pour le club affiché ; sinon on ouvre la liste.
   mark() {
     const s = play.advice?.plan[0];
-    if (s && play.origin().live && !play.marked()) markShot(s.club);
+    if (s && play.origin().live && !play.marked()) markShot(s.club, s);
     else openSheet(shotSheet);
   },
   choose: () => { openSheet(chooseSheet); sheet.scrollTop = 0; },
-  'set-club'(d) { setBall({ club: d.v || undefined }); sheet.close(); },
+  'set-club'(d) { setBall({ club: d.v || undefined, half: !!d.half }); sheet.close(); },
   advance() {
     const h = play.hole();
     if (h.strokes || h.picked) ACTIONS.next();
@@ -1337,7 +1351,7 @@ const ACTIONS = {
     if (!h.shots.length) h.end = null;
     persist();
     sheet.close(); // le bouton « Annuler » n'est pas touchable sous un panneau ouvert
-    toast(`${gone.club} supprimé`, undo);
+    toast(`${clubName(gone)} supprimé`, undo);
   },
   place(d) { sheet.close(); play.place(d.v); },
   'reset-green'() { const g = play.geo(); delete g.front; delete g.back; delete g.alt; play.replan(); enrich(play.c); changed(); },
@@ -1448,9 +1462,9 @@ const FORMS = {
     const kit = { brand: text('brand'), model: text('model'), shaft: text('shaft'), flex: text('flex'),
       weight: num('weight'), year: num('year'), grip: text('grip') };
     for (const c of form.all?.checked ? ironsOf(s) : [club]) s.gear[c] = { ...s.gear[c], ...kit };
-    const typed = num('dist');
+    const metres = (v) => v && (s.unit === 'yd' ? v / 1.09361 : v);
     Object.assign(s.gear[club], { loft: num('loft'), length: num('length'), lie: num('lie'), note: text('note'),
-      dist: typed && (s.unit === 'yd' ? typed / 1.09361 : typed) });
+      dist: metres(num('dist')), half: metres(num('half')) });
     s.gearDone = true;
     persist();
     sheet.close();
