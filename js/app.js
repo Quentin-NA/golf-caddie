@@ -4,6 +4,7 @@ import { strokesReceived, points, totals, stats, clubStats, shotLengths } from '
 import { db, save, exportData, importData } from './store.js';
 import { HoleMap, saveTiles } from './map.js';
 import { LIES, SLOPES, advise, allClubs, bagDistances, estimate, loftOf, typeOf, TYPES, flexGap, flexFor, toMph, fromMph } from './caddie.js';
+import { fillCourse } from './extra.js';
 import { technique } from './technique.js';
 import { demoRounds } from './demo.js';
 import { addAltitudes, fetchWeather } from './terrain.js';
@@ -1491,6 +1492,7 @@ document.addEventListener('submit', (e) => {
 });
 
 navigator.storage?.persist?.();
+if (Object.values(db.courses).filter((c) => fillCourse(c, db.rounds)).length) persist();
 navigator.serviceWorker?.register('sw.js');
 if (new URLSearchParams(location.search).has('simuler')) {
   history.replaceState(null, '', location.pathname);

@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { dist, greenDistances, centroid, toWorld, fromWorld, distToPoly } from '../js/geo.js';
 import { rollOf } from '../js/caddie.js';
-import { courseNameFrom, parseCourse, extraElements } from '../js/osm.js';
-import { EXTRA } from '../js/extra.js';
+import { courseNameFrom, parseCourse } from '../js/osm.js';
+import { EXTRA, extraCourse, fillCourse } from '../js/extra.js';
 import { strokesReceived, points, totals, stats, gir, clubStats } from '../js/score.js';
 
 const M = 1 / 111195; // un mètre en degrés de latitude
@@ -89,9 +89,9 @@ test('distance par club', () => {
   assert.ok(c[0].median < 137);
 });
 test('les golfs tracés à la main sont complets et cohérents', () => {
-  assert.deepEqual(extraElements('relation/1'), []);
+  assert.equal(extraCourse('relation/1'), null);
   for (const id of Object.keys(EXTRA)) {
-    const { layouts, hazards } = parseCourse(extraElements(id));
+    const { layouts, hazards } = extraCourse(id);
     assert.equal(layouts.length, 1);
     const { holes } = layouts[0];
     assert.deepEqual(holes.map((h) => h.n), holes.map((_, i) => i + 1));
@@ -102,4 +102,15 @@ test('les golfs tracés à la main sont complets et cohérents', () => {
     }
     assert.ok(hazards.length);
   }
+});
+test('un golf enregistré vide est complété, un golf déjà placé est respecté', () => {
+  const id = 'relation/19597761';
+  const blank = () => ({ n: 1, par: 4, parGuess: true, hcp: null, line: [], green: null });
+  assert.equal(fillCourse({ id: 'relation/1', layouts: [] }, []), false);
+  const empty = { id, layouts: [], hazards: [] };
+  assert.ok(fillCourse(empty, []) && empty.layouts[0].holes.length === 18 && empty.hazards.length);
+  const round = { courseId: id, done: false, holes: [{ li: 0, hi: 6, n: 7, par: 4, hcp: null, strokes: 5 }] };
+  assert.ok(fillCourse({ id, layouts: [{ holes: [blank()] }] }, [round]));
+  assert.deepEqual(round.holes[0], { li: 0, hi: 6, n: 7, par: 3, hcp: 5, strokes: 5 });
+  assert.equal(fillCourse({ id, layouts: [{ holes: [{ ...blank(), line: [[48, 1]] }] }] }, []), false);
 });

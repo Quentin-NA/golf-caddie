@@ -1,32 +1,39 @@
 // Récupération des golfs dans OpenStreetMap et conversion vers le format de l'app.
-import { EXTRA } from './extra.js';
+import { extraCourse } from './extra.js';
 import { dist, distToPoly, zoneNearLine, lineLength } from './geo.js';
 
 // À augmenter quand l'analyse d'un golf change : les golfs enregistrés sont alors complétés.
 export const COURSE_VERSION = 3;
 
 const SERVERS = [
-  'https://overpass-api.de/api/interpreter',
   'https://overpass.openstreetmap.fr/api/interpreter',
+  'https://overpass-api.de/api/interpreter',
   'https://lz4.overpass-api.de/api/interpreter',
 ];
 
-// Les serveurs Overpass sont gratuits et parfois saturés : on essaie chacun d'eux deux fois.
+// Les serveurs Overpass sont gratuits et parfois saturés : si l'un tarde plus de 3 s, on interroge
+// aussi le suivant et on garde la première bonne réponse. Deux tentatives.
+async function ask(url, query, signal) {
+  const res = await fetch(url, { method: 'POST', body: new URLSearchParams({ data: query }), signal });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const json = await res.json();
+  if (json.remark) throw new Error(json.remark);
+  return json.elements;
+}
 async function overpass(query) {
   for (let attempt = 0; attempt < 2; attempt++) {
-    for (const url of SERVERS) {
-      try {
-        const res = await fetch(url, {
-          method: 'POST',
-          body: new URLSearchParams({ data: query }),
-          signal: AbortSignal.timeout(15000),
-        });
-        if (!res.ok) continue;
-        const json = await res.json();
-        if (!json.remark) return json.elements;
-      } catch { /* serveur suivant */ }
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(), 20000);
+    try {
+      return await Promise.any(SERVERS.map(async (url, i) => {
+        await new Promise((r) => setTimeout(r, i * 3000));
+        stop.signal.throwIfAborted();
+        return ask(url, query, stop.signal);
+      }));
+    } catch { /* aucun serveur n'a répondu */ } finally {
+      clearTimeout(timer);
+      stop.abort(); // les autres demandes ne servent plus
     }
-    if (attempt === 0) await new Promise((r) => setTimeout(r, 2500));
   }
   throw new Error('Le serveur de cartes ne répond pas. Vérifie ta connexion ou réessaie dans une minute.');
 }
@@ -71,6 +78,8 @@ export async function searchCourses(text) {
 }
 
 export async function downloadCourse({ id, name, center }) {
+  const extra = extraCourse(id);
+  if (extra) return { id, name, center, v: COURSE_VERSION, ...extra };
   const match = /^(node|way|relation)\/(\d+)$/.exec(id);
   if (!match) throw new Error('Identifiant de golf invalide.');
   const [, type, num] = match;
@@ -83,20 +92,7 @@ export async function downloadCourse({ id, name, center }) {
   if (!els.some((e) => e.tags?.golf === 'hole')) {
     els = await overpass(`[out:json][timeout:20];${pick(`(around:900,${center[0]},${center[1]})`)}`);
   }
-  if (!els.some((e) => e.tags?.golf === 'hole')) els = [...els, ...extraElements(id)];
   return { id, name, center, v: COURSE_VERSION, ...parseCourse(els) };
-}
-
-// Nos tracés, mis au format d'OpenStreetMap pour suivre le même chemin que les autres golfs.
-export function extraElements(id) {
-  const extra = EXTRA[id];
-  if (!extra) return [];
-  const geometry = (pts) => pts.map(([lat, lon]) => ({ lat, lon }));
-  const zones = [...extra.water.map((p) => [p, { natural: 'water' }]), ...extra.bunker.map((p) => [p, { golf: 'bunker' }])];
-  return [...zones.map(([p, tags]) => ({ tags, geometry: geometry([...p, p[0]]) })), ...extra.holes.flatMap((h) => [
-    { tags: { golf: 'hole', ref: `${h.n}`, par: `${h.par}`, handicap: `${h.hcp}`, 'golf:course:name': extra.name }, geometry: geometry(h.line) },
-    { tags: { golf: 'green' }, geometry: geometry([...h.green, h.green[0]]) },
-  ])];
 }
 
 const toPoints = (geometry) => geometry.filter(Boolean).map((g) => [g.lat, g.lon]);
