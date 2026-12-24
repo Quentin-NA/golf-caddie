@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { dist, greenDistances, centroid, toWorld, fromWorld, distToPoly } from '../js/geo.js';
 import { rollOf } from '../js/caddie.js';
-import { courseNameFrom, parseCourse } from '../js/osm.js';
+import { courseNameFrom, parseCourse, extraElements } from '../js/osm.js';
+import { EXTRA } from '../js/extra.js';
 import { strokesReceived, points, totals, stats, gir, clubStats } from '../js/score.js';
 
 const M = 1 / 111195; // un mètre en degrés de latitude
@@ -86,4 +87,19 @@ test('distance par club', () => {
   assert.equal(c.length, 1);
   near(c[0].median * (1 + rollOf('Fer 7')), 140); // 140 m au sol, moins au carry
   assert.ok(c[0].median < 137);
+});
+test('les golfs tracés à la main sont complets et cohérents', () => {
+  assert.deepEqual(extraElements('relation/1'), []);
+  for (const id of Object.keys(EXTRA)) {
+    const { layouts, hazards } = parseCourse(extraElements(id));
+    assert.equal(layouts.length, 1);
+    const { holes } = layouts[0];
+    assert.deepEqual(holes.map((h) => h.n), holes.map((_, i) => i + 1));
+    assert.equal(new Set(holes.map((h) => h.hcp)).size, holes.length);
+    for (const h of holes) {
+      assert.ok(!h.parGuess && h.green, `trou ${h.n}`);
+      assert.equal(distToPoly(h.line.at(-1), h.green), 0, `green du ${h.n}`);
+    }
+    assert.ok(hazards.length);
+  }
 });

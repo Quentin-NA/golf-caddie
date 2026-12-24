@@ -1,11 +1,11 @@
 // Service worker : permet d'ouvrir l'app et de revoir les images satellite sans réseau.
 // À changer à chaque nouvelle version : l'app ouverte se recharge alors toute seule.
-const VERSION = '2026-12-24.17';
+const VERSION = '2026-12-24.18';
 const SHELL = 'shell';
 const TILES = 'tiles';
 const MAX_TILES = 4000;
 const FILES = ['./', 'style.css', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png',
-  'js/app.js', 'js/geo.js', 'js/osm.js', 'js/score.js', 'js/store.js', 'js/map.js', 'js/caddie.js', 'js/terrain.js', 'js/demo.js', 'js/technique.js'];
+  'js/app.js', 'js/geo.js', 'js/osm.js', 'js/score.js', 'js/store.js', 'js/map.js', 'js/caddie.js', 'js/terrain.js', 'js/demo.js', 'js/technique.js', 'js/extra.js'];
 
 self.addEventListener('install', (e) => {
   self.skipWaiting();

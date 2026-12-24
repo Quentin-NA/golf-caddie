@@ -196,7 +196,8 @@ function blankLayout(count, name = 'Parcours') {
 }
 
 async function pickCourse(c) {
-  if (db.courses[c.id]) return go('course', { id: c.id });
+  // Un golf enregistré sans trous a pu être complété depuis : on le recharge.
+  if (db.courses[c.id]?.layouts.length) return go('course', { id: c.id });
   toast(`Chargement de ${c.name}…`);
   try {
     const data = await downloadCourse(c);
@@ -221,6 +222,7 @@ function course({ id, first = 0, second = -1 }) {
         <button class="btn main" data-act="blank" data-n="9">Créer 9 trous</button>
         <button class="btn main" data-act="blank" data-n="18">Créer 18 trous</button>
       </div>
+      ${c.id.startsWith('custom/') ? '' : '<button class="btn wide" data-act="retry-course">Vérifier si les trous ont été ajoutés</button>'}
       <button class="link danger" data-act="del-course">Supprimer ce golf</button>`;
     return;
   }
@@ -1207,7 +1209,7 @@ const ACTIONS = {
     return near.length ? near : nearbyCourses(pos, 80);
   }),
   pick: (d) => pickCourse(search.list[d.i]),
-  'open-course': (d) => go('course', { id: d.id }),
+  'open-course': (d) => (db.courses[d.id].layouts.length ? go('course', { id: d.id }) : pickCourse(db.courses[d.id])),
   async create() {
     const name = prompt('Nom du golf')?.trim();
     if (!name) return;
@@ -1246,6 +1248,11 @@ const ACTIONS = {
       go('course', { id: c.id });
       toast('Golf mis à jour');
     } catch (e) { el.disabled = false; toast(e.message); }
+  },
+  async 'retry-course'(d, el) {
+    el.disabled = true;
+    await pickCourse(db.courses[view.id]);
+    if (db.courses[view.id]?.layouts.length === 0) toast('Toujours pas de trous pour ce golf.');
   },
   'del-course'() {
     if (currentRound()?.courseId === view.id) return toast('Termine d\'abord la partie en cours sur ce golf.');
